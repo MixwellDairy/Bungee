@@ -11,8 +11,8 @@ All browser, OS, and outbound network actions run locally on Computer A.
 ### 1. Install on Computer A (macOS / Linux)
 
 ```bash
-git clone <YOUR_GITHUB_REPO_URL>
-cd host-agent
+git clone https://github.com/MixwellDairy/Bungee.git
+cd Bungee
 chmod +x install.sh start.sh
 ./install.sh
 ```
