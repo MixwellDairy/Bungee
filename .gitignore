@@ -1,0 +1,16 @@
+# Secrets & local config (NEVER commit .env)
+.env
+.env.local
+
+# Virtual environments
+.venv/
+venv/
+
+# Python caches & tests
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# OS files
+.DS_Store
+Thumbs.db

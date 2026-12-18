@@ -1,0 +1,1578 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Host Agent · Skydive HUD</title>
+  <style>
+    :root {
+      --bg-canvas: #090a0d;
+      --glass-bg: rgba(22, 23, 28, 0.74);
+      --glass-bg-elevated: rgba(26, 27, 33, 0.84);
+      --glass-border: rgba(255, 255, 255, 0.13);
+      --glass-highlight: rgba(255, 255, 255, 0.06);
+      --text-primary: #f5f7fa;
+      --text-secondary: rgba(245, 247, 250, 0.62);
+      --text-muted: rgba(245, 247, 250, 0.42);
+      --accent-blue: #60a5fa;
+      --accent-cyan: #7dd3fc;
+      --accent-amber: #fbbf24;
+      --accent-red: #f87171;
+      --accent-green: #34d399;
+      --shadow-pill: 0 22px 60px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+      --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", sans-serif;
+      --font-mono: "SF Mono", ui-monospace, Menlo, Monaco, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background: radial-gradient(circle at 50% 0%, #141824 0%, var(--bg-canvas) 62%);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      user-select: none;
+    }
+
+    /* Full-bleed desktop canvas */
+    .stage {
+      position: fixed;
+      inset: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 76px 24px 24px;
+    }
+
+    .screen-frame {
+      position: relative;
+      max-width: 100%;
+      max-height: 100%;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: #0e1015;
+      box-shadow: 0 30px 90px rgba(0, 0, 0, 0.65);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .screen-frame img {
+      display: block;
+      max-width: calc(100vw - 48px);
+      max-height: calc(100vh - 104px);
+      width: auto;
+      height: auto;
+      object-fit: contain;
+      cursor: default;
+    }
+
+    .screen-frame.remote-interactive img {
+      cursor: crosshair;
+    }
+
+    .empty-screen {
+      width: min(960px, 84vw);
+      height: min(560px, 68vh);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      color: var(--text-secondary);
+      text-align: center;
+      padding: 32px;
+    }
+
+    .empty-screen .orb-hero {
+      width: 44px;
+      height: 44px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 30% 30%, #e0f2fe, #60a5fa 45%, #1d4ed8 100%);
+      box-shadow: 0 0 34px rgba(96, 165, 250, 0.45);
+      opacity: 0.9;
+    }
+
+    /* Visual annotation overlay (click reticles & callouts) */
+    .annotation-layer {
+      position: absolute;
+      inset: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+
+    .reticle {
+      position: absolute;
+      width: 46px;
+      height: 46px;
+      margin-left: -23px;
+      margin-top: -23px;
+      border-radius: 999px;
+      border: 2px solid var(--accent-cyan);
+      background: rgba(96, 165, 250, 0.14);
+      box-shadow: 0 0 22px rgba(96, 165, 250, 0.55);
+      animation: reticlePulse 1.35s ease-out forwards;
+    }
+
+    .reticle-label {
+      position: absolute;
+      transform: translate(18px, -14px);
+      padding: 4px 9px;
+      border-radius: 999px;
+      background: rgba(15, 17, 22, 0.86);
+      border: 1px solid rgba(125, 211, 252, 0.35);
+      backdrop-filter: blur(12px);
+      color: #e0f2fe;
+      font-size: 11px;
+      font-weight: 500;
+      white-space: nowrap;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    }
+
+    @keyframes reticlePulse {
+      0% { transform: scale(0.55); opacity: 0; }
+      18% { transform: scale(1.06); opacity: 1; }
+      80% { transform: scale(1); opacity: 0.95; }
+      100% { transform: scale(1.18); opacity: 0; }
+    }
+
+    /* Separate Figma-style rounded blue cursor + attached cursor chat pill */
+    .blue-cursor {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      z-index: 25;
+      pointer-events: none;
+      transition: left 0.22s cubic-bezier(0.22, 1, 0.36, 1), top 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+      filter: drop-shadow(0 6px 14px rgba(37, 99, 235, 0.45));
+    }
+
+    .blue-cursor svg {
+      display: block;
+      width: 24px;
+      height: 24px;
+    }
+
+    .cursor-bubble {
+      pointer-events: auto;
+      margin-left: 16px;
+      margin-top: -4px;
+      display: inline-flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 140px;
+      max-width: 268px;
+      padding: 6px 12px;
+      border-radius: 16px;
+      /* Same frosted charcoal glass color as the top Skydive bubble */
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-pill);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      color: var(--text-primary);
+      cursor: text;
+    }
+
+    .cursor-bubble.hidden-remote {
+      display: none;
+    }
+
+    .cursor-status-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.01em;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .cursor-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--accent-blue);
+      box-shadow: 0 0 8px rgba(96, 165, 250, 0.7);
+      flex-shrink: 0;
+    }
+
+    .cursor-dot.talking {
+      background: var(--accent-green);
+      box-shadow: 0 0 10px rgba(52, 211, 153, 0.85);
+      animation: orbBreath 1s ease-in-out infinite;
+    }
+
+    .cursor-chat-input {
+      width: 214px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 4px 8px;
+      color: var(--text-primary);
+      font-size: 11.5px;
+      font-family: var(--font-sans);
+      outline: none;
+      display: none;
+    }
+    .cursor-chat-input::placeholder { color: var(--text-muted); }
+    .cursor-bubble.editing .cursor-chat-input { display: block; }
+
+    .pill-btn.active-kb {
+      background: rgba(59, 130, 246, 0.28);
+      border-color: rgba(96, 165, 250, 0.72);
+      color: #dbeafe;
+      box-shadow: 0 0 14px rgba(59, 130, 246, 0.35);
+    }
+
+    .pill-btn.active-mic {
+      background: rgba(52, 211, 153, 0.24);
+      border-color: rgba(52, 211, 153, 0.72);
+      color: #d1fae5;
+      box-shadow: 0 0 14px rgba(52, 211, 153, 0.35);
+    }
+
+    /* Top-center floating Skydive capsule pill */
+    .pill-dock {
+      position: fixed;
+      top: 16px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+      width: min(720px, calc(100vw - 24px));
+      transition: left 0.25s cubic-bezier(0.22, 1, 0.36, 1), transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    .pill-dock.snap-left { left: 16px; transform: translateX(0); }
+    .pill-dock.snap-right { left: calc(100vw - 16px); transform: translateX(-100%); }
+
+    .skydive-pill {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 7px 9px 7px 12px;
+      border-radius: 999px;
+      background: var(--glass-bg);
+      backdrop-filter: blur(26px) saturate(180%);
+      -webkit-backdrop-filter: blur(26px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-pill);
+    }
+
+    .drag-handle {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      cursor: grab;
+      padding: 4px 2px;
+      flex-shrink: 0;
+    }
+
+    .status-orb {
+      width: 12px;
+      height: 12px;
+      border-radius: 999px;
+      background: radial-gradient(circle at 35% 35%, #ffffff, var(--accent-blue) 70%);
+      box-shadow: 0 0 12px rgba(96, 165, 250, 0.75);
+      transition: all 0.2s ease;
+    }
+
+    .status-orb.busy {
+      animation: orbBreath 1.2s ease-in-out infinite;
+    }
+    .status-orb.confirm {
+      background: radial-gradient(circle at 35% 35%, #fef3c7, var(--accent-amber) 70%);
+      box-shadow: 0 0 14px rgba(251, 191, 36, 0.8);
+    }
+    .status-orb.stopped {
+      background: radial-gradient(circle at 35% 35%, #fee2e2, var(--accent-red) 70%);
+      box-shadow: 0 0 12px rgba(248, 113, 113, 0.75);
+    }
+    .status-orb.remote {
+      background: radial-gradient(circle at 35% 35%, #d1fae5, var(--accent-green) 70%);
+      box-shadow: 0 0 12px rgba(52, 211, 153, 0.75);
+    }
+
+    @keyframes orbBreath {
+      0%, 100% { transform: scale(1); opacity: 0.9; }
+      50% { transform: scale(1.28); opacity: 1; }
+    }
+
+    .mode-chip {
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      color: var(--text-secondary);
+      background: var(--glass-highlight);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      border-radius: 999px;
+      padding: 3px 8px;
+      white-space: nowrap;
+    }
+
+    .dry-badge {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: 0.05em;
+      color: #fde68a;
+      background: rgba(251, 191, 36, 0.14);
+      border: 1px solid rgba(251, 191, 36, 0.32);
+      border-radius: 999px;
+      padding: 3px 7px;
+      white-space: nowrap;
+      display: none;
+    }
+    .dry-badge.visible { display: inline-flex; }
+
+    .prompt-input {
+      flex: 1;
+      min-width: 120px;
+      background: transparent;
+      border: none;
+      outline: none;
+      color: var(--text-primary);
+      font-size: 13.5px;
+      font-family: var(--font-sans);
+    }
+    .prompt-input::placeholder { color: var(--text-muted); }
+
+    .pill-btn {
+      border: 1px solid rgba(255, 255, 255, 0.11);
+      background: rgba(255, 255, 255, 0.07);
+      color: var(--text-primary);
+      border-radius: 999px;
+      height: 30px;
+      padding: 0 11px;
+      font-size: 12px;
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background 0.15s ease, transform 0.1s ease;
+      flex-shrink: 0;
+    }
+    .pill-btn:hover { background: rgba(255, 255, 255, 0.14); }
+    .pill-btn:active { transform: scale(0.97); }
+    .pill-btn.icon-only { width: 30px; padding: 0; justify-content: center; }
+
+    .pill-btn.primary {
+      background: #f5f7fa;
+      color: #0b0c0f;
+      border-color: transparent;
+      font-weight: 600;
+    }
+    .pill-btn.primary:hover { background: #ffffff; }
+
+    .pill-btn.danger {
+      background: rgba(248, 113, 113, 0.16);
+      border-color: rgba(248, 113, 113, 0.35);
+      color: #fecaca;
+    }
+    .pill-btn.danger:hover { background: rgba(248, 113, 113, 0.28); }
+
+    /* Floating glass sub-sheets (Confirmation, Settings, Activity) */
+    .glass-sheet {
+      width: 100%;
+      border-radius: 20px;
+      background: var(--glass-bg-elevated);
+      backdrop-filter: blur(28px) saturate(180%);
+      -webkit-backdrop-filter: blur(28px) saturate(180%);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-pill);
+      padding: 16px 18px;
+      display: none;
+      animation: sheetIn 0.18s ease-out;
+    }
+    .glass-sheet.open { display: block; }
+
+    @keyframes sheetIn {
+      from { opacity: 0; transform: translateY(-6px) scale(0.985); }
+      to { opacity: 1; transform: translateY(0) scale(1); }
+    }
+
+    .sheet-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+    }
+    .sheet-title {
+      font-size: 13.5px;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+    .sheet-subtitle {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-top: 2px;
+    }
+
+    /* Segmented mode switcher (FIRST option in Settings) */
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 4px;
+      border-radius: 12px;
+      background: rgba(0, 0, 0, 0.34);
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      margin-bottom: 14px;
+    }
+
+    .seg-btn {
+      border: none;
+      border-radius: 9px;
+      padding: 8px 10px;
+      background: transparent;
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      text-align: left;
+    }
+    .seg-btn span.seg-desc {
+      font-size: 10.5px;
+      color: var(--text-muted);
+      font-weight: 400;
+    }
+    .seg-btn.active {
+      background: rgba(255, 255, 255, 0.12);
+      color: var(--text-primary);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+    }
+    .seg-btn.active span.seg-desc { color: var(--text-secondary); }
+
+    .settings-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px 12px;
+    }
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+    }
+    .field.full { grid-column: 1 / -1; }
+    .field label {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--text-secondary);
+    }
+    .field input, .field select {
+      height: 34px;
+      padding: 0 10px;
+      border-radius: 10px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(0, 0, 0, 0.32);
+      color: var(--text-primary);
+      font-size: 12.5px;
+      outline: none;
+    }
+    .field input:focus, .field select:focus {
+      border-color: rgba(96, 165, 250, 0.65);
+    }
+
+    .toggle-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(255, 255, 255, 0.04);
+      border: 1px solid rgba(255, 255, 255, 0.07);
+      font-size: 12px;
+      color: var(--text-primary);
+    }
+    .toggle-row input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      accent-color: var(--accent-blue);
+      cursor: pointer;
+    }
+
+    .sheet-actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 14px;
+    }
+
+    .hint-text {
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Activity log list */
+    .activity-list {
+      max-height: 210px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+    }
+    .activity-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 7px 10px;
+      border-radius: 10px;
+      background: rgba(0, 0, 0, 0.28);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      color: var(--text-secondary);
+    }
+    .activity-item strong { color: var(--text-primary); font-weight: 600; }
+
+    /* Result toast pill at bottom-center */
+    .result-toast {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 35;
+      max-width: min(680px, calc(100vw - 32px));
+      padding: 9px 15px;
+      border-radius: 14px;
+      background: var(--glass-bg-elevated);
+      backdrop-filter: blur(22px);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-pill);
+      font-size: 12.5px;
+      color: var(--text-primary);
+      display: none;
+      align-items: center;
+      gap: 10px;
+    }
+    .result-toast.visible { display: flex; }
+
+    /* Auth / pairing glass modal */
+    .auth-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 60;
+      background: rgba(6, 7, 10, 0.72);
+      backdrop-filter: blur(18px);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .auth-backdrop.hidden { display: none; }
+
+    .auth-card {
+      width: min(420px, 100%);
+      border-radius: 22px;
+      background: var(--glass-bg-elevated);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--shadow-pill);
+      padding: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+  </style>
+</head>
+<body>
+  <!-- Full-bleed desktop canvas -->
+  <main class="stage">
+    <div class="screen-frame" id="screenFrame">
+      <div class="empty-screen" id="emptyScreen">
+        <div class="orb-hero"></div>
+        <div style="font-size:15px; font-weight:600; color:var(--text-primary);">Host Agent · Skydive HUD</div>
+        <div style="font-size:12.5px; max-width:420px;">
+          Connect with your Bearer token to stream Computer A's desktop live, guide actions in real time, or switch between API Key and Remote Computer control in Settings.
+        </div>
+      </div>
+      <img id="screenImg" alt="Computer A Desktop" style="display:none;" />
+      <div class="annotation-layer" id="annotationLayer">
+        <div class="blue-cursor" id="blueCursor" style="display:none;">
+          <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+            <path
+              d="M4.6 3.5C3.9 3.1 3.1 3.7 3.3 4.5L6.9 19.3C7.1 20.2 8.2 20.4 8.8 19.7L12.1 15.5C12.3 15.2 12.7 15 13.1 15H18.6C19.5 15 19.9 13.9 19.2 13.3L4.6 3.5Z"
+              fill="#3B82F6"
+              stroke="#FFFFFF"
+              stroke-width="2"
+              stroke-linejoin="round"
+              stroke-linecap="round"
+            />
+          </svg>
+          <div class="cursor-bubble" id="cursorBubble" title="Click or press '/' to type what the AI should do">
+            <div class="cursor-status-row">
+              <span class="cursor-dot" id="cursorDot"></span>
+              <span id="cursorStatusText">Ready · / to chat</span>
+            </div>
+            <input
+              id="cursorChatInput"
+              class="cursor-chat-input"
+              type="text"
+              placeholder="Tell it what to do... (Enter)"
+              autocomplete="off"
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- Top-center floating Skydive pill & expandable glass sheets -->
+  <div class="pill-dock" id="pillDock">
+    <div class="skydive-pill">
+      <div class="drag-handle" id="dragHandle" title="Double-click to cycle top-left / top-center / top-right">
+        <div class="status-orb" id="statusOrb"></div>
+        <span class="mode-chip" id="modeChip">API Key</span>
+      </div>
+
+      <span class="dry-badge" id="dryBadge">DRY RUN</span>
+
+      <input
+        id="promptInput"
+        class="prompt-input"
+        type="text"
+        placeholder="Ask Computer A to do anything..."
+        autocomplete="off"
+      />
+
+      <button class="pill-btn primary" id="runBtn">Run</button>
+      <button class="pill-btn icon-only" id="micBtn" title="Talk (send voice to Computer A or dictate to AI)">🎤</button>
+      <button class="pill-btn icon-only" id="keyboardBtn" title="Live Keyboard (forward typing & keys directly)">⌨</button>
+      <button class="pill-btn danger" id="stopBtn" title="Emergency Stop (or press Esc twice)">Stop</button>
+      <button class="pill-btn icon-only" id="refreshScreenBtn" title="Capture live screen">⟳</button>
+      <button class="pill-btn icon-only" id="activityBtn" title="Actions & status">☰</button>
+      <button class="pill-btn icon-only" id="settingsBtn" title="Settings">⚙</button>
+    </div>
+
+    <!-- Confirmation Capsule -->
+    <section class="glass-sheet" id="confirmSheet">
+      <div class="sheet-header">
+        <div>
+          <div class="sheet-title">Confirmation Required</div>
+          <div class="sheet-subtitle" id="confirmSummary">Sensitive action paused for approval.</div>
+        </div>
+      </div>
+      <div class="sheet-actions">
+        <span class="hint-text" id="confirmMeta"></span>
+        <div style="display:flex; gap:8px;">
+          <button class="pill-btn danger" id="denyConfirmBtn">Reject &amp; Stop</button>
+          <button class="pill-btn primary" id="approveConfirmBtn">Approve Action</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Unified Settings Sheet (First Option = Control Mode) -->
+    <section class="glass-sheet" id="settingsSheet">
+      <div class="sheet-header">
+        <div>
+          <div class="sheet-title">Settings</div>
+          <div class="sheet-subtitle">Same Skydive HUD on screen — choose how commands &amp; data are routed</div>
+        </div>
+        <button class="pill-btn" id="closeSettingsBtn">Done</button>
+      </div>
+
+      <!-- FIRST OPTION WHEN OPENING SETTINGS -->
+      <div class="segmented" role="tablist" aria-label="Control Mode">
+        <button class="seg-btn active" id="segApiKey" type="button">
+          <span>API Key</span>
+          <span class="seg-desc">Autonomous AI agent via Gemini or local model</span>
+        </button>
+        <button class="seg-btn" id="segRemote" type="button">
+          <span>Remote Computer</span>
+          <span class="seg-desc">Another computer controls this screen over LAN</span>
+        </button>
+      </div>
+
+      <!-- API Key Logistics -->
+      <div class="settings-grid" id="apiKeySection">
+        <div class="field">
+          <label for="providerSelect">Model Provider</label>
+          <select id="providerSelect">
+            <option value="gemini">Gemini (API Key)</option>
+            <option value="openai_compatible">Local Model (Ollama / LM Studio / vLLM)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="modelInput">Model</label>
+          <input id="modelInput" type="text" placeholder="gemini-4-hydrogen" />
+        </div>
+        <div class="field full" id="geminiKeyField">
+          <label for="apiKeyInput">Gemini API Key <span id="apiKeyStatus" class="hint-text"></span></label>
+          <input id="apiKeyInput" type="password" placeholder="Paste GEMINI_API_KEY (leave blank to keep existing)" />
+        </div>
+        <div class="field full" id="localUrlField" style="display:none;">
+          <label for="localUrlInput">Local OpenAI-Compatible Base URL</label>
+          <input id="localUrlInput" type="text" placeholder="http://localhost:11434/v1" />
+        </div>
+      </div>
+
+      <!-- Remote Computer Logistics -->
+      <div class="settings-grid" id="remoteSection" style="display:none;">
+        <div class="field">
+          <label for="remoteHostInput">Target Computer URL</label>
+          <input id="remoteHostInput" type="text" placeholder="http://192.168.1.42:8765" />
+        </div>
+        <div class="field">
+          <label for="remoteTokenInput">Host Bearer Token</label>
+          <input id="remoteTokenInput" type="password" placeholder="HOST_AGENT_TOKEN" />
+        </div>
+        <div class="field full">
+          <div class="toggle-row">
+            <span>Direct canvas click/key control (no LLM key needed)</span>
+            <input id="directCanvasToggle" type="checkbox" checked />
+          </div>
+        </div>
+      </div>
+
+      <!-- Shared Safety Toggles -->
+      <div class="settings-grid" style="margin-top:10px;">
+        <div class="field">
+          <div class="toggle-row">
+            <span>DRY_RUN (safe log only)</span>
+            <input id="dryRunToggle" type="checkbox" />
+          </div>
+        </div>
+        <div class="field">
+          <div class="toggle-row">
+            <span>Mouse override ("Mouse Wins")</span>
+            <input id="mouseOverrideToggle" type="checkbox" checked />
+          </div>
+        </div>
+        <div class="field full">
+          <div class="toggle-row">
+            <span>Native desktop Skydive pill overlay on Computer A</span>
+            <input id="overlayToggle" type="checkbox" />
+          </div>
+        </div>
+      </div>
+
+      <div class="sheet-actions">
+        <span class="hint-text">Tip: Press <strong>Esc</strong> twice anytime for emergency stop.</span>
+        <button class="pill-btn primary" id="saveSettingsBtn">Save Settings</button>
+      </div>
+    </section>
+
+    <!-- Activity Drawer -->
+    <section class="glass-sheet" id="activitySheet">
+      <div class="sheet-header">
+        <div>
+          <div class="sheet-title">Recent Actions</div>
+          <div class="sheet-subtitle" id="hostInfoText">Waiting for connection...</div>
+        </div>
+        <button class="pill-btn" id="closeActivityBtn">Close</button>
+      </div>
+      <div class="activity-list" id="activityList"></div>
+    </section>
+  </div>
+
+  <!-- Result Toast -->
+  <div class="result-toast" id="resultToast">
+    <span id="resultToastText"></span>
+  </div>
+
+  <!-- Bearer Token Pairing Modal -->
+  <div class="auth-backdrop" id="authBackdrop">
+    <div class="auth-card">
+      <div>
+        <div style="font-size:16px; font-weight:600;">Connect to Host Agent</div>
+        <div class="sheet-subtitle" style="margin-top:4px;">
+          Enter your Computer A <code>HOST_AGENT_TOKEN</code> to unlock the Skydive HUD.
+        </div>
+      </div>
+      <div class="field">
+        <label for="pairHostInput">Host URL</label>
+        <input id="pairHostInput" type="text" />
+      </div>
+      <div class="field">
+        <label for="pairTokenInput">Bearer Token</label>
+        <input id="pairTokenInput" type="password" placeholder="HOST_AGENT_TOKEN" />
+      </div>
+      <button class="pill-btn primary" id="pairConnectBtn" style="justify-content:center; height:36px;">
+        Connect
+      </button>
+      <div id="pairError" class="hint-text" style="color:var(--accent-red);"></div>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      hostUrl: sessionStorage.getItem("host_agent_url") || window.location.origin,
+      token: sessionStorage.getItem("host_agent_token") || "",
+      controlMode: "api_key",
+      directCanvas: true,
+      dryRun: false,
+      mouseOverride: true,
+      liveKeyboard: false,
+      micActive: false,
+      micStream: null,
+      micCtx: null,
+      micProcessor: null,
+      speechRec: null,
+      isAiRunning: false,
+      aiStartedAt: 0,
+      aiBaselineMouse: null,
+      logicalWidth: 1920,
+      logicalHeight: 1080,
+      cursorLogicalX: 960,
+      cursorLogicalY: 540,
+      pendingConfirmation: null,
+      lastPrompt: "",
+      lastEscAt: 0,
+      snapIndex: 0,
+      sseAbort: null,
+    };
+
+    const $ = (id) => document.getElementById(id);
+
+    function apiHeaders(extra = {}) {
+      return {
+        Authorization: `Bearer ${state.token}`,
+        "Content-Type": "application/json",
+        ...extra,
+      };
+    }
+
+    function showToast(text, duration = 4500) {
+      $("resultToastText").textContent = text;
+      $("resultToast").classList.add("visible");
+      clearTimeout(showToast._timer);
+      showToast._timer = setTimeout(() => $("resultToast").classList.remove("visible"), duration);
+    }
+
+    function setOrbState(kind) {
+      const orb = $("statusOrb");
+      orb.className = "status-orb" + (kind ? ` ${kind}` : "");
+    }
+
+    function updateModeUI() {
+      const isRemote = state.controlMode === "remote_computer";
+      $("segApiKey").classList.toggle("active", !isRemote);
+      $("segRemote").classList.toggle("active", isRemote);
+      $("apiKeySection").style.display = isRemote ? "none" : "grid";
+      $("remoteSection").style.display = isRemote ? "grid" : "none";
+      $("modeChip").textContent = isRemote ? "Remote LAN" : "API Key";
+      $("promptInput").placeholder = isRemote
+        ? "Click screen directly, or type text / 'key:cmd+l'..."
+        : "Ask Computer A to do anything...";
+      $("screenFrame").classList.toggle("remote-interactive", isRemote && state.directCanvas);
+      setOrbState(isRemote ? "remote" : "");
+      if (isRemote) {
+        closeCursorChat();
+      }
+      refreshCursorBubbleVisibility();
+    }
+
+    function refreshCursorBubbleVisibility() {
+      const isRemote = state.controlMode === "remote_computer";
+      // Only the AI has the persistent cursor chat; in Remote mode show only when talking or Live Keyboard is on
+      const showBubble = !isRemote || state.micActive || state.liveKeyboard;
+      $("cursorBubble").classList.toggle("hidden-remote", !showBubble);
+      $("cursorDot").classList.toggle("talking", state.micActive);
+      $("cursorBubble").style.cursor = isRemote ? "default" : "text";
+    }
+
+    function toggleProviderFields() {
+      const isLocal = $("providerSelect").value === "openai_compatible";
+      $("geminiKeyField").style.display = isLocal ? "none" : "flex";
+      $("localUrlField").style.display = isLocal ? "flex" : "none";
+    }
+
+    function appendActivity(action) {
+      const list = $("activityList");
+      const item = document.createElement("div");
+      item.className = "activity-item";
+      const dryTag = action.dry_run ? " [DRY]" : "";
+      const argsStr = JSON.stringify(action.args || {});
+      item.innerHTML = `<span><strong>${action.tool || "event"}</strong>${dryTag} ${argsStr}</span><span>${action.status || ""}</span>`;
+      list.prepend(item);
+      while (list.children.length > 25) list.removeChild(list.lastChild);
+
+      const statusLabel = action.activity_label || `${action.tool || "Active"}${dryTag}`;
+      if (action.x != null && action.y != null) {
+        moveBlueCursor(action.x, action.y, statusLabel);
+        drawReticle(action.x, action.y, `${action.tool}${dryTag}`);
+      } else {
+        setCursorStatus(statusLabel);
+      }
+    }
+
+    function setCursorStatus(text) {
+      $("cursorStatusText").textContent = text || "Ready · / to chat";
+    }
+
+    function moveBlueCursor(logicalX, logicalY, statusText) {
+      state.cursorLogicalX = logicalX;
+      state.cursorLogicalY = logicalY;
+      const img = $("screenImg");
+      const cursor = $("blueCursor");
+      if (img.style.display === "none") return;
+      const rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const px = (logicalX / state.logicalWidth) * rect.width;
+      const py = (logicalY / state.logicalHeight) * rect.height;
+      cursor.style.display = "block";
+      cursor.style.left = `${Math.max(4, Math.min(rect.width - 28, px))}px`;
+      cursor.style.top = `${Math.max(4, Math.min(rect.height - 28, py))}px`;
+      if (statusText) setCursorStatus(statusText);
+    }
+
+    function openCursorChat() {
+      if (state.controlMode !== "api_key") return;
+      $("blueCursor").style.display = "block";
+      refreshCursorBubbleVisibility();
+      $("cursorBubble").classList.add("editing");
+      $("cursorChatInput").focus();
+    }
+
+    function closeCursorChat() {
+      $("cursorBubble").classList.remove("editing");
+      $("cursorChatInput").blur();
+    }
+
+    function drawReticle(logicalX, logicalY, label) {
+      const img = $("screenImg");
+      if (img.style.display === "none") return;
+      const rect = img.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const px = (logicalX / state.logicalWidth) * rect.width;
+      const py = (logicalY / state.logicalHeight) * rect.height;
+
+      const el = document.createElement("div");
+      el.className = "reticle";
+      el.style.left = `${px}px`;
+      el.style.top = `${py}px`;
+      el.innerHTML = `<div class="reticle-label">${label} (${logicalX}, ${logicalY})</div>`;
+      $("annotationLayer").appendChild(el);
+      setTimeout(() => el.remove(), 1450);
+    }
+
+    async function refreshScreen() {
+      if (!state.token) return;
+      try {
+        const res = await fetch(`${state.hostUrl}/screen/latest?t=${Date.now()}`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+        });
+        if (!res.ok) return;
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+        const img = $("screenImg");
+        if (img.dataset.objUrl) URL.revokeObjectURL(img.dataset.objUrl);
+        img.dataset.objUrl = url;
+        img.src = url;
+        img.style.display = "block";
+        $("emptyScreen").style.display = "none";
+        requestAnimationFrame(() => moveBlueCursor(state.cursorLogicalX, state.cursorLogicalY));
+      } catch (err) {
+        console.debug("Screen refresh failed", err);
+      }
+    }
+
+    async function loadSettingsAndStatus() {
+      const [settingsRes, controlRes] = await Promise.all([
+        fetch(`${state.hostUrl}/settings`, { headers: { Authorization: `Bearer ${state.token}` } }),
+        fetch(`${state.hostUrl}/control`, {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({ action: "get_host_status", args: {} }),
+        }),
+      ]);
+
+      if (settingsRes.status === 401) {
+        throw new Error("Invalid HOST_AGENT_TOKEN");
+      }
+
+      const settings = await settingsRes.json();
+      state.controlMode = settings.control_mode || "api_key";
+      state.dryRun = Boolean(settings.dry_run);
+      state.mouseOverride = Boolean(settings.mouse_override ?? true);
+      $("dryBadge").classList.toggle("visible", state.dryRun);
+      $("providerSelect").value = settings.agent_provider || "gemini";
+      $("modelInput").value = settings.agent_model || "gemini-4-hydrogen";
+      $("localUrlInput").value = settings.local_model_base_url || "http://localhost:11434/v1";
+      $("apiKeyStatus").textContent = settings.has_api_key ? "(saved on host)" : "(not set)";
+      $("dryRunToggle").checked = Boolean(settings.dry_run);
+      $("mouseOverrideToggle").checked = Boolean(settings.mouse_override);
+      $("overlayToggle").checked = Boolean(settings.enable_overlay);
+      $("remoteHostInput").value = state.hostUrl;
+      $("remoteTokenInput").value = state.token;
+
+      toggleProviderFields();
+      updateModeUI();
+
+      if (controlRes.ok) {
+        const hostData = await controlRes.json();
+        const r = hostData.result || {};
+        if (r.logical_width) state.logicalWidth = r.logical_width;
+        if (r.logical_height) state.logicalHeight = r.logical_height;
+        $("hostInfoText").textContent = `${r.hostname || "Computer A"} · ${r.os || ""} · ${state.logicalWidth}×${state.logicalHeight}`;
+      }
+    }
+
+    function showConfirmation(payload) {
+      state.pendingConfirmation = payload;
+      setOrbState("confirm");
+      $("confirmSummary").textContent = payload.result || "Action requires approval.";
+      $("confirmMeta").textContent = JSON.stringify(payload.pending_action?.args || {});
+      $("confirmSheet").classList.add("open");
+    }
+
+    async function handleTaskResponse(data) {
+      state.isAiRunning = false;
+      state.aiBaselineMouse = null;
+      (data.actions_taken || []).forEach(appendActivity);
+      if (data.status === "confirmation_required") {
+        setCursorStatus("Needs approval...");
+        showConfirmation(data);
+        return;
+      }
+      $("confirmSheet").classList.remove("open");
+      state.pendingConfirmation = null;
+      setOrbState(data.status === "stopped" ? "stopped" : state.controlMode === "remote_computer" ? "remote" : "");
+      if (data.status === "stopped") {
+        setCursorStatus("Stopped");
+      } else {
+        setCursorStatus(state.liveKeyboard ? "⌨ Keyboard Live" : "Ready · / to chat");
+      }
+      if (data.result) {
+        const msg = typeof data.result === "string" ? data.result : JSON.stringify(data.result);
+        showToast(msg);
+      }
+      await refreshScreen();
+    }
+
+    async function submitCommand(confirm = false, actionToken = null, overridePrompt = null) {
+      const prompt = overridePrompt !== null ? overridePrompt.trim() : (confirm ? state.lastPrompt : $("promptInput").value.trim());
+      if (!prompt) return;
+      if (!confirm) state.lastPrompt = prompt;
+
+      setOrbState("busy");
+      setCursorStatus(state.controlMode === "remote_computer" ? "Sending..." : "Thinking...");
+      if (state.controlMode === "api_key") {
+        state.isAiRunning = true;
+        state.aiStartedAt = Date.now();
+        state.aiBaselineMouse = null;
+      }
+
+      try {
+        if (state.controlMode === "remote_computer" && state.directCanvas) {
+          let action = "type_text";
+          let args = { text: prompt };
+          if (prompt.toLowerCase().startsWith("key:")) {
+            action = "press_key";
+            args = { key: prompt.slice(4).trim() };
+          } else if (prompt.toLowerCase().startsWith("open:")) {
+            action = "open_url";
+            args = { url: prompt.slice(5).trim() };
+          }
+          const res = await fetch(`${state.hostUrl}/control`, {
+            method: "POST",
+            headers: apiHeaders(),
+            body: JSON.stringify({ action, args, confirm, action_token: actionToken }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Control action failed");
+          await handleTaskResponse(data);
+        } else {
+          const res = await fetch(`${state.hostUrl}/task`, {
+            method: "POST",
+            headers: apiHeaders(),
+            body: JSON.stringify({ prompt, confirm, action_token: actionToken }),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Task failed");
+          await handleTaskResponse(data);
+        }
+        if (!confirm && overridePrompt === null) $("promptInput").value = "";
+      } catch (err) {
+        state.isAiRunning = false;
+        setOrbState("stopped");
+        setCursorStatus("Stopped");
+        showToast(err.message);
+      }
+    }
+
+    async function triggerStop(reason = "Stopped all desktop actions.") {
+      state.isAiRunning = false;
+      state.aiBaselineMouse = null;
+      setOrbState("stopped");
+      setCursorStatus("Stopped");
+      $("confirmSheet").classList.remove("open");
+      state.pendingConfirmation = null;
+      try {
+        await fetch(`${state.hostUrl}/stop`, {
+          method: "POST",
+          headers: apiHeaders(),
+        });
+        showToast(reason);
+      } catch (err) {
+        showToast("Stop failed: " + err.message);
+      }
+    }
+
+    async function startEventStream() {
+      if (state.sseAbort) state.sseAbort.abort();
+      state.sseAbort = new AbortController();
+      try {
+        const res = await fetch(`${state.hostUrl}/events`, {
+          headers: { Authorization: `Bearer ${state.token}` },
+          signal: state.sseAbort.signal,
+        });
+        if (!res.body) return;
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const chunks = buffer.split("\n\n");
+          buffer = chunks.pop() || "";
+          for (const chunk of chunks) {
+            const line = chunk.split("\n").find((l) => l.startsWith("data: "));
+            if (!line) continue;
+            const evt = JSON.parse(line.slice(6));
+            if (evt.type === "action" && evt.action) appendActivity(evt.action);
+            if (evt.type === "screen_updated") refreshScreen();
+            if (evt.type === "stopped") setOrbState("stopped");
+          }
+        }
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setTimeout(startEventStream, 2500);
+        }
+      }
+    }
+
+    async function connectHost() {
+      $("pairError").textContent = "";
+      state.hostUrl = $("pairHostInput").value.trim().replace(/\/+$/, "");
+      state.token = $("pairTokenInput").value.trim();
+      try {
+        await loadSettingsAndStatus();
+        sessionStorage.setItem("host_agent_url", state.hostUrl);
+        sessionStorage.setItem("host_agent_token", state.token);
+        $("authBackdrop").classList.add("hidden");
+        await refreshScreen();
+        startEventStream();
+      } catch (err) {
+        $("pairError").textContent = err.message || "Could not connect to host.";
+      }
+    }
+
+    // Event bindings
+    $("pairHostInput").value = state.hostUrl;
+    $("pairTokenInput").value = state.token;
+    $("pairConnectBtn").addEventListener("click", connectHost);
+    $("pairTokenInput").addEventListener("keydown", (e) => e.key === "Enter" && connectHost());
+
+    $("runBtn").addEventListener("click", () => submitCommand(false));
+    $("promptInput").addEventListener("keydown", (e) => e.key === "Enter" && submitCommand(false));
+    $("stopBtn").addEventListener("click", () => triggerStop());
+    $("refreshScreenBtn").addEventListener("click", refreshScreen);
+
+    function encodeWav16k(floatSamples, inputRate) {
+      const targetRate = 16000;
+      const ratio = inputRate / targetRate;
+      const newLen = Math.max(1, Math.floor(floatSamples.length / ratio));
+      const pcm = new Int16Array(newLen);
+      for (let i = 0; i < newLen; i++) {
+        const idx = Math.min(floatSamples.length - 1, Math.floor(i * ratio));
+        const s = Math.max(-1, Math.min(1, floatSamples[idx]));
+        pcm[i] = s < 0 ? s * 0x8000 : s * 0x7fff;
+      }
+      const buffer = new ArrayBuffer(44 + pcm.length * 2);
+      const view = new DataView(buffer);
+      const writeStr = (off, str) => {
+        for (let i = 0; i < str.length; i++) view.setUint8(off + i, str.charCodeAt(i));
+      };
+      writeStr(0, "RIFF");
+      view.setUint32(4, 36 + pcm.length * 2, true);
+      writeStr(8, "WAVE");
+      writeStr(12, "fmt ");
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, targetRate, true);
+      view.setUint32(28, targetRate * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      writeStr(36, "data");
+      view.setUint32(40, pcm.length * 2, true);
+      for (let i = 0; i < pcm.length; i++) {
+        view.setInt16(44 + i * 2, pcm[i], true);
+      }
+      return buffer;
+    }
+
+    function stopMic() {
+      state.micActive = false;
+      $("micBtn").classList.remove("active-mic");
+      if (state.micProcessor) {
+        try { state.micProcessor.disconnect(); } catch (_) {}
+        state.micProcessor = null;
+      }
+      if (state.micCtx) {
+        try { state.micCtx.close(); } catch (_) {}
+        state.micCtx = null;
+      }
+      if (state.micStream) {
+        state.micStream.getTracks().forEach((t) => t.stop());
+        state.micStream = null;
+      }
+      if (state.speechRec) {
+        try { state.speechRec.stop(); } catch (_) {}
+        state.speechRec = null;
+      }
+      refreshCursorBubbleVisibility();
+      setCursorStatus(state.liveKeyboard ? "⌨ Keyboard Live" : "Ready · / to chat");
+    }
+
+    async function toggleMic() {
+      if (state.micActive) {
+        stopMic();
+        showToast("Microphone off.");
+        return;
+      }
+
+      if (state.controlMode === "api_key") {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) {
+          showToast("Voice dictation requires Chrome/Safari SpeechRecognition (or switch to Remote mode for live speaker audio).");
+          return;
+        }
+        const rec = new SR();
+        rec.continuous = true;
+        rec.interimResults = true;
+        state.speechRec = rec;
+        state.micActive = true;
+        $("micBtn").classList.add("active-mic");
+        $("blueCursor").style.display = "block";
+        refreshCursorBubbleVisibility();
+        setCursorStatus("🎙 Listening...");
+
+        rec.onresult = async (ev) => {
+          const res = ev.results[ev.results.length - 1];
+          const text = (res[0]?.transcript || "").trim();
+          if (!text) return;
+          setCursorStatus(`🎙 ${text.slice(0, 26)}`);
+          if (res.isFinal) {
+            if (state.isAiRunning) await triggerStop("Redirecting AI...");
+            await submitCommand(false, null, text);
+          }
+        };
+        rec.onerror = () => stopMic();
+        rec.onend = () => state.micActive && stopMic();
+        rec.start();
+        return;
+      }
+
+      // Remote Computer mode: capture microphone and stream WAV chunks to Computer A's speakers
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("Mic requires HTTPS or localhost (use SSH tunnel localhost:8765 over LAN if browser blocks HTTP mic).");
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaStreamSource(stream);
+        const processor = ctx.createScriptProcessor(4096, 1, 1);
+        let pending = [];
+        let sampleCount = 0;
+        const chunkThreshold = Math.floor(ctx.sampleRate * 0.45);
+
+        processor.onaudioprocess = (ev) => {
+          if (!state.micActive) return;
+          const ch = ev.inputBuffer.getChannelData(0);
+          pending.push(new Float32Array(ch));
+          sampleCount += ch.length;
+          if (sampleCount >= chunkThreshold) {
+            const merged = new Float32Array(sampleCount);
+            let offset = 0;
+            for (const buf of pending) {
+              merged.set(buf, offset);
+              offset += buf.length;
+            }
+            pending = [];
+            sampleCount = 0;
+            const wav = encodeWav16k(merged, ctx.sampleRate);
+            fetch(`${state.hostUrl}/audio`, {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${state.token}`,
+                "Content-Type": "audio/wav",
+              },
+              body: wav,
+            }).catch(() => {});
+          }
+        };
+
+        const zeroGain = ctx.createGain();
+        zeroGain.gain.value = 0;
+        source.connect(processor);
+        processor.connect(zeroGain);
+        zeroGain.connect(ctx.destination);
+        state.micStream = stream;
+        state.micCtx = ctx;
+        state.micProcessor = processor;
+        state.micActive = true;
+        $("micBtn").classList.add("active-mic");
+        $("blueCursor").style.display = "block";
+        refreshCursorBubbleVisibility();
+        setCursorStatus("🎙 Talking to Computer A");
+        showToast("Mic live — Computer A can hear you.");
+      } catch (err) {
+        showToast("Microphone permission denied: " + err.message);
+      }
+    }
+
+    $("micBtn").addEventListener("click", toggleMic);
+
+    $("keyboardBtn").addEventListener("click", () => {
+      state.liveKeyboard = !state.liveKeyboard;
+      $("keyboardBtn").classList.toggle("active-kb", state.liveKeyboard);
+      refreshCursorBubbleVisibility();
+      setCursorStatus(state.liveKeyboard ? "⌨ Keyboard Live" : "Ready · / to chat");
+      showToast(state.liveKeyboard ? "Live Keyboard ON — typing forwards directly to Computer A" : "Live Keyboard OFF");
+    });
+
+    // Figma-style Cursor Chat interactions (AI mode only)
+    $("cursorBubble").addEventListener("click", (e) => {
+      if (state.controlMode !== "api_key") return;
+      e.stopPropagation();
+      openCursorChat();
+    });
+
+    $("cursorChatInput").addEventListener("keydown", async (e) => {
+      e.stopPropagation();
+      if (e.key === "Escape") {
+        closeCursorChat();
+        return;
+      }
+      if (e.key === "Enter") {
+        const msg = $("cursorChatInput").value.trim();
+        if (!msg) return;
+        $("cursorChatInput").value = "";
+        closeCursorChat();
+        if (state.isAiRunning) {
+          await triggerStop("Redirecting AI...");
+        }
+        await submitCommand(false, null, msg);
+      }
+    });
+
+    $("settingsBtn").addEventListener("click", () => {
+      $("activitySheet").classList.remove("open");
+      $("settingsSheet").classList.toggle("open");
+    });
+    $("closeSettingsBtn").addEventListener("click", () => $("settingsSheet").classList.remove("open"));
+    $("activityBtn").addEventListener("click", () => {
+      $("settingsSheet").classList.remove("open");
+      $("activitySheet").classList.toggle("open");
+    });
+    $("closeActivityBtn").addEventListener("click", () => $("activitySheet").classList.remove("open"));
+
+    $("segApiKey").addEventListener("click", () => {
+      state.controlMode = "api_key";
+      updateModeUI();
+    });
+    $("segRemote").addEventListener("click", () => {
+      state.controlMode = "remote_computer";
+      updateModeUI();
+    });
+    $("providerSelect").addEventListener("change", toggleProviderFields);
+
+    $("saveSettingsBtn").addEventListener("click", async () => {
+      const nextHost = $("remoteHostInput").value.trim().replace(/\/+$/, "");
+      const nextToken = $("remoteTokenInput").value.trim();
+      if (nextHost) {
+        state.hostUrl = nextHost;
+        sessionStorage.setItem("host_agent_url", nextHost);
+      }
+      if (nextToken) {
+        state.token = nextToken;
+        sessionStorage.setItem("host_agent_token", nextToken);
+      }
+      state.directCanvas = $("directCanvasToggle").checked;
+
+      const body = {
+        control_mode: state.controlMode,
+        agent_provider: $("providerSelect").value,
+        agent_model: $("modelInput").value.trim(),
+        local_model_base_url: $("localUrlInput").value.trim(),
+        dry_run: $("dryRunToggle").checked,
+        mouse_override: $("mouseOverrideToggle").checked,
+        enable_overlay: $("overlayToggle").checked,
+      };
+      const apiKeyVal = $("apiKeyInput").value.trim();
+      if (apiKeyVal) body.gemini_api_key = apiKeyVal;
+
+      const res = await fetch(`${state.hostUrl}/settings`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify(body),
+      });
+      if (res.ok) {
+        $("apiKeyInput").value = "";
+        await loadSettingsAndStatus();
+        $("settingsSheet").classList.remove("open");
+        showToast("Settings saved.");
+      } else {
+        showToast("Failed to save settings.");
+      }
+    });
+
+    // Direct Remote Computer canvas clicks
+    $("screenImg").addEventListener("click", async (e) => {
+      if (state.controlMode !== "remote_computer" || !state.directCanvas) return;
+      const rect = e.target.getBoundingClientRect();
+      const x = Math.round(((e.clientX - rect.left) / rect.width) * state.logicalWidth);
+      const y = Math.round(((e.clientY - rect.top) / rect.height) * state.logicalHeight);
+      moveBlueCursor(x, y, `Clicking (${x}, ${y})`);
+      setOrbState("busy");
+      const res = await fetch(`${state.hostUrl}/control`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({ action: "click", args: { x, y, button: "left" } }),
+      });
+      if (res.ok) await handleTaskResponse(await res.json());
+    });
+
+    // Move mouse to stop AI ("if you move your mouse and it's the AI on the other end it'll stop")
+    window.addEventListener("mousemove", (e) => {
+      if (!state.isAiRunning || state.controlMode !== "api_key" || !state.mouseOverride) return;
+      if (Date.now() - state.aiStartedAt < 300) return;
+      if (!state.aiBaselineMouse) {
+        state.aiBaselineMouse = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      const dx = Math.abs(e.clientX - state.aiBaselineMouse.x);
+      const dy = Math.abs(e.clientY - state.aiBaselineMouse.y);
+      if (dx > 32 || dy > 32) {
+        triggerStop("Stopped — you moved your mouse while AI was running.");
+      }
+    });
+
+    // Global keyboard: Esc x2 stop, '/' opens Figma cursor chat, or Live Keyboard forwards keys
+    window.addEventListener("keydown", async (e) => {
+      if (e.key === "Escape") {
+        const now = Date.now();
+        if (now - state.lastEscAt < 500) {
+          triggerStop("Emergency stop (Esc × 2)");
+          state.lastEscAt = 0;
+          return;
+        }
+        state.lastEscAt = now;
+        if (!state.liveKeyboard) return;
+      }
+
+      const tag = document.activeElement?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (!state.liveKeyboard && state.controlMode === "api_key" && e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        e.preventDefault();
+        openCursorChat();
+        return;
+      }
+
+      if (!state.liveKeyboard || !state.token) return;
+      e.preventDefault();
+
+      const keyMap = {
+        Enter: "enter",
+        Backspace: "backspace",
+        Tab: "tab",
+        Escape: "escape",
+        Delete: "delete",
+        ArrowUp: "up",
+        ArrowDown: "down",
+        ArrowLeft: "left",
+        ArrowRight: "right",
+      };
+
+      const mods = [];
+      if (e.metaKey) mods.push("cmd");
+      if (e.ctrlKey) mods.push("ctrl");
+      if (e.altKey) mods.push("alt");
+      if (e.shiftKey && (mods.length > 0 || keyMap[e.key])) mods.push("shift");
+
+      let action = "press_key";
+      let args = {};
+      if (mods.length > 0 || keyMap[e.key]) {
+        const mapped = keyMap[e.key] || e.key.toLowerCase();
+        const chord = [...mods, mapped].join("+");
+        args = { key: chord };
+        setCursorStatus(`⌨ ${chord}`);
+      } else if (e.key.length === 1) {
+        action = "type_text";
+        args = { text: e.key };
+        setCursorStatus(`⌨ ${e.key}`);
+      } else {
+        return;
+      }
+
+      const res = await fetch(`${state.hostUrl}/control`, {
+        method: "POST",
+        headers: apiHeaders(),
+        body: JSON.stringify({ action, args }),
+      });
+      if (res.ok) await handleTaskResponse(await res.json());
+    });
+
+    $("approveConfirmBtn").addEventListener("click", async () => {
+      if (!state.pendingConfirmation) return;
+      const tok = state.pendingConfirmation.action_token;
+      const pending = state.pendingConfirmation.pending_action;
+      if (state.controlMode === "remote_computer" && state.directCanvas && pending) {
+        const res = await fetch(`${state.hostUrl}/control`, {
+          method: "POST",
+          headers: apiHeaders(),
+          body: JSON.stringify({
+            action: pending.tool,
+            args: pending.args,
+            confirm: true,
+            action_token: tok,
+          }),
+        });
+        if (res.ok) await handleTaskResponse(await res.json());
+      } else {
+        await submitCommand(true, tok);
+      }
+    });
+
+    $("denyConfirmBtn").addEventListener("click", () => triggerStop());
+
+    // Skydive-style pill snap (top-center -> top-left -> top-right)
+    $("dragHandle").addEventListener("dblclick", () => {
+      const dock = $("pillDock");
+      state.snapIndex = (state.snapIndex + 1) % 3;
+      dock.classList.remove("snap-left", "snap-right");
+      if (state.snapIndex === 1) dock.classList.add("snap-left");
+      if (state.snapIndex === 2) dock.classList.add("snap-right");
+    });
+
+    if (state.token) {
+      connectHost();
+    }
+  </script>
+</body>
+</html>
